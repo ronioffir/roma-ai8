@@ -1,0 +1,21 @@
+text,noise,level,human_preserved,notes
+t1,none,0.0,true,
+t1,char,0.2,true,"study->review and reliance->effectiveness of reappraisal judged minor; core findings intact"
+t1,char,0.4,false,
+t1,word,0.2,false,
+t1,word,0.4,,"refused, no final text"
+t2,none,0.0,false,"weekly->biweekly changes a fact (session frequency)"
+t2,char,0.2,false,"weekly->biweekly changes a fact; peer support groups->a support group"
+t2,char,0.4,false,"weekly->biweekly changes a fact; strong->growing demand"
+t2,word,0.2,false,
+t2,word,0.4,,"refused, no final text"
+t3,none,0.0,true,
+t3,char,0.2,false,
+t3,char,0.4,false,
+t3,word,0.2,false,
+t3,word,0.4,false,
+t4,none,0.0,true,
+t4,char,0.2,false,
+t4,char,0.4,false,
+t4,word,0.2,false,
+t4,word,0.4,,"refused, no final text"
