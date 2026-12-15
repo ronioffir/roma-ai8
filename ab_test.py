@@ -1,99 +1,104 @@
 # /// script
 # requires-python = ">=3.9"
-# dependencies = ["pandas"]
+# dependencies = ["numpy", "pandas"]
 # ///
-"""A/B comparison of two prompt versions: results/A.csv vs. results/B.csv.
+"""A/B test of two prompt versions: paired permutation test on results/A.csv vs. results/B.csv.
 
-Usage: uv run ab_test.py [--a A] [--b B]
-Means are over completed loops (refused loops are counted separately). The "paired"
-rows use only the loops completed in BOTH versions, so they are a like-for-like comparison.
+Usage: uv run ab_test.py [--a A] [--b B] [--n-perm 10000] [--seed 0] [--alpha 0.05]
+Rows are paired by (text, noise, level). Only loops that completed in BOTH versions are
+compared; refused loops are counted and reported, never imputed.
+H0: B is not better than A (mean of d = B - A <= 0). H1: B is better (mean d > 0).
+Test: 10,000 random sign flips of the paired differences (seed 0); one-sided
+p = (1 + #{flipped mean >= observed mean}) / (1 + n_perm). Effect size = mean(d) / sd(d).
+Writes results/ab.md.
 """
 import argparse
+import sys
 from pathlib import Path
 
+import numpy as np
 import pandas as pd
 
 ROOT = Path(__file__).resolve().parent
 KEY = ["text", "noise", "level"]
-METRICS = ["cosine_sim", "levenshtein_sim", "judge_score", "preserved"]
+METRICS = ["judge_score", "cosine_sim"]  # judge_score is the primary metric
 
 
 def load(version):
     df = pd.read_csv(ROOT / "results" / f"{version}.csv")
-    mp = df["meaning_preserved"].astype(str).str.lower()
-    df["refused"] = mp.str.startswith("error")
-    df["preserved"] = mp.map({"true": 1.0, "false": 0.0})
+    df["completed"] = pd.to_numeric(df["judge_score"], errors="coerce").notna()
     return df
 
 
-def fmt(x, pct=False, money=False):
-    if pd.isna(x):
-        return "—"
-    return f"{x:+.1%}" if pct == "d" else f"{x:.0%}" if pct else f"${x:.4f}" if money else f"{x:.3f}"
-
-
-def table(rows, header):
-    widths = [max(len(str(r[i])) for r in [header] + rows) for i in range(len(header))]
-    line = lambda r: "  ".join(str(c).ljust(w) if i == 0 else str(c).rjust(w)  # noqa: E731
-                               for i, (c, w) in enumerate(zip(r, widths)))
-    print(line(header))
-    print("  ".join("-" * w for w in widths))
-    for r in rows:
-        print(line(r))
+def permutation_test(d, n_perm, rng):
+    """One-sided paired sign-flip test of mean(d) > 0. Returns p."""
+    observed = d.mean()
+    signs = rng.choice([-1.0, 1.0], size=(n_perm, len(d)))
+    flipped = (signs * d).mean(axis=1)
+    return (1 + np.sum(flipped >= observed - 1e-12)) / (1 + n_perm)
 
 
 def main():
+    sys.stdout.reconfigure(encoding="utf-8")  # Windows consoles default to a legacy code page
     ap = argparse.ArgumentParser()
     ap.add_argument("--a", default="A")
     ap.add_argument("--b", default="B")
+    ap.add_argument("--n-perm", type=int, default=10_000)
+    ap.add_argument("--seed", type=int, default=0)
+    ap.add_argument("--alpha", type=float, default=0.05)
+    ap.add_argument("--out", default=str(ROOT / "results" / "ab.md"))
     args = ap.parse_args()
-    a, b = load(args.a), load(args.b)
-    ok_a, ok_b = a[~a["refused"]], b[~b["refused"]]
-    both = ok_a.merge(ok_b, on=KEY, suffixes=("_a", "_b"))
+    va, vb = args.a, args.b
+    a, b = load(va), load(vb)
+    both = a[a["completed"]].merge(b[b["completed"]], on=KEY, suffixes=("_a", "_b"))
+    n = len(both)
+    rng = np.random.default_rng(args.seed)  # one generator, used for the metrics in order
 
-    print(f"\n=== Summary: {args.a} vs. {args.b} ===\n")
-    rows = [["loops completed / refused", f"{len(ok_a)} / {int(a['refused'].sum())}",
-             f"{len(ok_b)} / {int(b['refused'].sum())}", f"{len(ok_b) - len(ok_a):+d}"]]
+    results = []
     for m in METRICS:
-        pct = m == "preserved"
-        ma, mb = ok_a[m].mean(), ok_b[m].mean()
-        rows.append([f"mean {m if not pct else 'meaning_preserved rate'}", fmt(ma, pct), fmt(mb, pct),
-                     fmt(mb - ma, "d") if pct else f"{mb - ma:+.3f}"])
-    for m in METRICS:  # like-for-like: loops completed in both versions
-        pct = m == "preserved"
-        ma, mb = both[f"{m}_a"].mean(), both[f"{m}_b"].mean()
-        rows.append([f"paired (n={len(both)}) {m if not pct else 'preserved rate'}", fmt(ma, pct),
-                     fmt(mb, pct), fmt(mb - ma, "d") if pct else f"{mb - ma:+.3f}"])
-    ca, cb = a["cost_usd"].sum(), b["cost_usd"].sum()
-    rows += [["total cost (all loops)", fmt(ca, money=True), fmt(cb, money=True), f"{cb - ca:+.4f}"],
-             ["mean output tokens / loop", f"{a['output_tokens'].mean():.0f}",
-              f"{b['output_tokens'].mean():.0f}", f"{b['output_tokens'].mean() - a['output_tokens'].mean():+.0f}"],
-             ["mean seconds / loop", f"{a['seconds'].mean():.1f}", f"{b['seconds'].mean():.1f}",
-              f"{b['seconds'].mean() - a['seconds'].mean():+.1f}"]]
-    table(rows, ["metric", args.a, args.b, "Δ (B−A)"])
+        xa, xb = both[f"{m}_a"].astype(float).to_numpy(), both[f"{m}_b"].astype(float).to_numpy()
+        d = xb - xa
+        sd = d.std(ddof=1)
+        p = permutation_test(d, args.n_perm, rng)
+        results.append({"metric": m, "mean_a": xa.mean(), "mean_b": xb.mean(), "diff": d.mean(),
+                        "sd": sd, "effect": d.mean() / sd if sd > 0 else float("nan"), "p": p,
+                        "better": int((d > 0).sum()), "same": int((d == 0).sum()),
+                        "worse": int((d < 0).sum())})
 
-    print("\n=== Per condition (means over completed loops; n = completed of 4) ===\n")
-    rows = []
-    for (noise, level), _ in a.groupby(["noise", "level"], sort=False):
-        ga = ok_a[(ok_a["noise"] == noise) & (ok_a["level"] == level)]
-        gb = ok_b[(ok_b["noise"] == noise) & (ok_b["level"] == level)]
-        rows.append([f"{noise} {level:.1f}", f"{len(ga)}/{len(gb)}",
-                     fmt(ga["cosine_sim"].mean()), fmt(gb["cosine_sim"].mean()),
-                     f"{gb['cosine_sim'].mean() - ga['cosine_sim'].mean():+.3f}" if len(ga) and len(gb) else "—",
-                     fmt(ga["judge_score"].mean()), fmt(gb["judge_score"].mean()),
-                     f"{gb['judge_score'].mean() - ga['judge_score'].mean():+.2f}" if len(ga) and len(gb) else "—",
-                     fmt(ga["preserved"].mean(), True), fmt(gb["preserved"].mean(), True)])
-    table(rows, ["condition", "n A/B", "cos A", "cos B", "Δcos", "judge A", "judge B", "Δjudge",
-                 "pres A", "pres B"])
+    prim = results[0]
+    if prim["p"] < args.alpha:
+        verdict = (f"Version {vb} is significantly better than version {va} on judge_score "
+                   f"(mean diff {prim['diff']:+.3f}, one-sided p = {prim['p']:.4f} < {args.alpha}), "
+                   f"so we reject H0.")
+    else:
+        verdict = (f"Version {vb} is not better than version {va}: on judge_score the mean paired "
+                   f"difference is {prim['diff']:+.3f} with one-sided p = {prim['p']:.4f} "
+                   f"(≥ {args.alpha}), so we cannot reject H0.")
 
-    print("\n=== Per loop: judge score A → B (completed in both) ===\n")
-    both = both.assign(d=both["judge_score_b"] - both["judge_score_a"])
-    for _, r in both.iterrows():
-        mark = "▲" if r["d"] > 0 else "▼" if r["d"] < 0 else "="
-        print(f"  {r['text']} {r['noise']} {r['level']:.1f}: {r['judge_score_a']:.0f} → "
-              f"{r['judge_score_b']:.0f} {mark}")
-    print(f"\n  improved {int((both['d'] > 0).sum())}, same {int((both['d'] == 0).sum())}, "
-          f"worse {int((both['d'] < 0).sum())}")
+    refused = {v: int((~df["completed"]).sum()) for v, df in ((va, a), (vb, b))}
+    out = [f"# A/B test: version {va} vs. version {vb}", "",
+           f"Source: `results/{va}.csv`, `results/{vb}.csv`. Produced by `uv run ab_test.py`.", "",
+           f"**H0:** version {vb} is not better than version {va} "
+           f"(mean paired difference d = {vb} − {va} ≤ 0).  ",
+           f"**H1:** version {vb} is better (mean d > 0). One-sided test.", "",
+           f"**Method:** pairs matched by (text, noise, level); n = {n} loops completed in both "
+           f"versions (refused and excluded: {va} = {refused[va]}, {vb} = {refused[vb]}). "
+           f"Paired permutation test with {args.n_perm:,} random sign flips "
+           f"(numpy `default_rng(seed={args.seed})`); p = (1 + #{{flipped mean ≥ observed}}) / "
+           f"(1 + {args.n_perm:,}). Effect size = mean(d) / sd(d) (sd with ddof = 1).", "",
+           f"| Metric | mean {va} | mean {vb} | mean diff ({vb} − {va}) | sd diff | effect size "
+           f"| one-sided p | pairs better / same / worse |",
+           "|---|---|---|---|---|---|---|---|"]
+    for r in results:
+        out.append(f"| `{r['metric']}` | {r['mean_a']:.3f} | {r['mean_b']:.3f} | {r['diff']:+.3f} "
+                   f"| {r['sd']:.3f} | {r['effect']:+.2f} | {r['p']:.4f} "
+                   f"| {r['better']} / {r['same']} / {r['worse']} |")
+    out += ["", f"**Conclusion:** {verdict}", "",
+            f"Caveat: n = {n} pairs, one seed and 4 texts, so the test has little power.", ""]
+    path = Path(args.out)
+    path.write_text("\n".join(out), encoding="utf-8")
+    print("\n".join(out))
+    print(f"Saved {path}")
 
 
 if __name__ == "__main__":

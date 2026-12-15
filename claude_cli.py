@@ -55,12 +55,14 @@ def parse_json(text: str):
     Models sometimes send a broken object followed by a "Correction:" with a
     valid one, so the last object that parses is taken as the answer.
     """
-    decoder, found = json.JSONDecoder(), None
+    decoder, found, end = json.JSONDecoder(), None, -1
     for m in re.finditer(r"\{", text):
+        if m.start() < end:  # inside an object already parsed (e.g. nested "metrics")
+            continue
         try:
-            obj, _ = decoder.raw_decode(text, m.start())
+            obj, stop = decoder.raw_decode(text, m.start())
         except json.JSONDecodeError:
             continue
         if isinstance(obj, dict):
-            found = obj
+            found, end = obj, stop
     return found
