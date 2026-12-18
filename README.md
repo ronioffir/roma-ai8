@@ -10,6 +10,54 @@ negations and invented content.
 The field is psychology. Every name in the texts is fictitious. The work follows the classroom
 stages 1–12 (slides 29–40 of *L08 Evals: Translation Loop*). The report is [`evals.md`](evals.md).
 
+**Contents:** [Screenshots and results](#screenshots-and-results) ·
+[Folder structure](#folder-structure) · [Prerequisites](#prerequisites) ·
+[Commands](#commands) · [Notes](#notes) · Report: [`evals.md`](evals.md) ·
+Requirements: [`PRD.md`](PRD.md) · Prompts: [`prompts/`](prompts/README.md)
+
+## Screenshots and results
+
+The images below are generated from the experiment data. Each one is shown once: the copies in
+[`screenshots/`](screenshots/README.md) are byte-identical to the originals in `results/`. No
+terminal screenshots from the class session are available. The list of missing ones is in
+[`screenshots/README.md`](screenshots/README.md).
+
+### Stage 4: first loop and context leak
+No image. The full pilot (original, French, Hebrew, blind and same-session finals, and an
+18-row difference table) is in [`runs/t1-loop.md`](runs/t1-loop.md).
+
+### Stage 9: quality vs. noise (version A)
+
+![Version A: cosine_sim, levenshtein_sim and judge_score/5 against char and word noise](screenshots/stage09-noise-vs-quality-A.png)
+
+*Under character noise cosine stays near 0.9, while the judge score falls from 0.8 to 0.55 (4.0 →
+2.75 out of 5). The embedding misses lost names and facts. Under word noise all three metrics
+fall, and the judge gives 1 to every loop. Only 1 of 4 loops completed at word 40%; the other 3
+were refused.* Source: [`results/noise-A.png`](results/noise-A.png) from
+[`results/A.csv`](results/A.csv).
+
+### Stage 10: judges vs. human labels
+
+![Confusion matrices: judge agent and cosine_sim ≥ 0.85 against 10 blind human labels](screenshots/stage10-confusion-matrices-A.png)
+
+*Against 10 blind human labels, the judge agent reaches accuracy 0.80 and never passes a broken
+translation (precision 1.00). It is strict, though: it rejected 2 loops the humans kept, so its
+recall is 0.33. A cosine ≥ 0.85 threshold reaches only 0.60 and passes 3 broken loops.* Source:
+[`results/confusion.md`](results/confusion.md), [`results/human.csv`](results/human.csv).
+
+### Stage 11: A/B test
+There is no A/B graph. The repository has no A/B visualization, and none was generated after the
+runs. The result from [`results/ab.md`](results/ab.md) (16 paired loops, one-sided paired
+permutation test):
+
+| Metric | A | B | B − A | p |
+|---|---|---|---|---|
+| judge_score | 2.625 | 2.312 | −0.312 | 0.936 |
+| cosine_sim | 0.860 | 0.759 | −0.101 | 0.973 |
+
+**Version B is not proven better than A (H0 not rejected).** The per-loop data are in
+[`results/A.csv`](results/A.csv) and [`results/B.csv`](results/B.csv).
+
 ## Folder structure
 
 ```
@@ -45,7 +93,7 @@ stages 1–12 (slides 29–40 of *L08 Evals: Translation Loop*). The report is [
 ├── prompts/                 Prompts for stages 1–12 and the cleanup session (see prompts/README.md)
 ├── screenshots/             Visual evidence by stage (see screenshots/README.md)
 ├── evals.md                 One-page evaluation report
-├── PRD.md                   Product requirements (written before the runs)
+├── PRD.md                   Requirements, implemented process, and status (done vs. future)
 └── README.md
 ```
 
