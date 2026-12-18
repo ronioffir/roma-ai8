@@ -1,98 +1,88 @@
-# L08 – Round-trip Translation Evaluation (EN → FR → HE → EN)
+# L08: Round-trip Translation Evaluation (EN → FR → HE → EN)
 
-This project tests how much meaning survives a translation loop that is run by isolated Claude Code
-sub-agents. An English text goes to French, then to Hebrew, then back to English. Each translator
-sees only the output of the step before it, so the final English is **blind**: it was written
-without access to the original. A QA **judge** then compares the final text with the original. It
-uses string and embedding similarity and checks that names, numbers and negations survived.
+This project tests how much meaning survives a translation loop run by isolated Claude Code agents.
+An English text goes to French, then to Hebrew, then back to English. Each translator sees only
+the output of the step before it, so the final English is **blind**: it was written without
+access to the original. A QA **judge** (Sonnet) then compares the final text with the original. It
+uses string and embedding similarity and a 1–5 rubric that checks names, numbers, dates,
+negations and invented content.
 
-The field is psychology. Every name in the texts is fictitious.
+The field is psychology. Every name in the texts is fictitious. The work follows the classroom
+stages 1–12 (slides 29–40 of *L08 Evals: Translation Loop*). The report is [`evals.md`](evals.md).
 
 ## Folder structure
 
 ```
-L08/
-├── .claude/agents/          Claude Code sub-agents (model: haiku)
-│   ├── translator-fr.md     English → French
-│   ├── translator-he.md     French  → Hebrew
-│   ├── translator-en.md     Hebrew  → English
-│   └── judge.md             QA judge: runs judge_tools.py and checks names, numbers and negations
-├── versions/A/              Prompt version A: the agent bodies only (one line each), for scripts
-├── texts/                   Test set, 60–100 words each
-│   ├── t1.txt               academic abstract
-│   ├── t2.txt               short news item
-│   ├── t3.txt               idiom-rich, informal paragraph
-│   └── t4.txt               factual text: 2 names, numbers, 1 date, 2 negations
-├── runs/
-│   └── t1-loop.md           t1 loop: original, French, Hebrew, blind EN, same-session EN, differences
+.
+├── .claude/agents/          Claude Code sub-agents
+│   ├── translator-fr.md     English → French (haiku)
+│   ├── translator-he.md     French  → Hebrew (haiku)
+│   ├── translator-en.md     Hebrew  → English (haiku)
+│   └── judge.md             QA judge (sonnet): judge_tools.py metrics + 1–5 rubric, JSON only
+├── versions/
+│   ├── A/                   Prompt version A: one-line translator prompts (used by run_loop.py)
+│   ├── B/                   Prompt version B: role + rules
+│   └── judge.md             Judge prompt used by run_loop.py (edited after the runs, see evals.md)
+├── texts/                   Test set t1–t4 (abstract, news, idioms, factual), 85–95 words each
 ├── noise.py                 Character- and word-level noise injection (standard library only)
 ├── judge_tools.py           Levenshtein and cosine similarity (CLI + importable functions)
-├── README.md
-└── PRD.md                   Product requirements
+├── claude_cli.py            Isolated one-shot `claude -p` calls and JSON parsing
+├── run_loop.py              Runs the 20-loop grid for one prompt version and judges each loop
+├── plot.py                  Quality-vs-noise graph
+├── confusion.py             Blind human labelling sheet and confusion matrices
+├── ab_test.py               Paired permutation test, version A vs. B
+├── runs/
+│   ├── t1-loop.md           Manual pilot: blind vs. same-session back-translation (context leak)
+│   ├── log-A.jsonl          Every intermediate text, tokens and cost of run A
+│   └── log-B.jsonl          The same for run B
+├── results/
+│   ├── A.csv, B.csv         One row per loop: metrics, judge score, tokens, cost, seconds
+│   ├── noise-A.png          Quality vs. noise (version A)
+│   ├── human.csv            10 blind human labels
+│   ├── confusion.md/.png    Judge and cosine ≥ 0.85 vs. the human labels
+│   ├── ab.md                A/B test result
+│   └── evals-details.md     Detailed analysis (appendix to evals.md)
+├── prompts/                 Prompts for stages 1–12 and the cleanup session (see prompts/README.md)
+├── screenshots/             Visual evidence by stage (see screenshots/README.md)
+├── evals.md                 One-page evaluation report
+├── PRD.md                   Product requirements (written before the runs)
+└── README.md
 ```
 
 ## Prerequisites
 
-- **Python 3.9+**
-- **uv**, which runs the scripts and reads their inline `# /// script` dependency blocks.
-  Install it with `pip install uv` or see https://docs.astral.sh/uv/.
-- **Claude Code**. It loads the sub-agents from `.claude/agents/`; start a new session after you
-  add or edit an agent.
+- **Python 3.9+** and **uv**, which runs the scripts and reads their inline `# /// script`
+  dependency blocks. See https://docs.astral.sh/uv/.
+- **Claude Code** (the `claude` CLI) on the `PATH`. `run_loop.py` calls `claude -p`, and the
+  sub-agents in `.claude/agents/` load in a new session.
 - On the first run, `judge_tools.py` downloads
   `sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2` (about 470 MB) from Hugging Face.
 
 ## Commands
 
-### noise.py: inject noise
+| Stage | Command | Output |
+|---|---|---|
+| 5 | `uv run noise.py texts/t4.txt --type char --level 0.2 --seed 42` | Noisy text on stdout |
+| 6 | `uv run judge_tools.py FILE_A FILE_B` | `{"levenshtein_sim": …, "cosine_sim": …, "cosine_dist": …}` |
+| 8 | `uv run run_loop.py --version A` (also `--workers N`) | `runs/log-A.jsonl`, `results/A.csv` |
+| 9 | `uv run plot.py --version A` | `results/noise-A.png` |
+| 10 | `uv run confusion.py --template`, label `human_kept`, then `uv run confusion.py` | `results/human.csv`, `results/confusion.md` and `.png` |
+| 11 | `uv run run_loop.py --version B`, then `uv run ab_test.py` | `results/B.csv`, `results/ab.md` |
 
-```
-uv run noise.py FILE --type char|word --level 0.2 --seed 42
-```
+`noise.py` options: `--type char` changes a `level` fraction of the letters (to a keyboard
+neighbour, by deletion, or by swapping with the next letter). `--type word` replaces a `level`
+fraction of the words with unrelated words. Punctuation, digits and spacing never change, and the
+same seed always gives the same output.
 
-| Option | Meaning |
-|---|---|
-| `--type char` | For a `level` fraction of the letters: swap in a keyboard neighbour, delete the letter, or swap it with the next letter |
-| `--type word` | Replace a `level` fraction of the words with random unrelated words (banana, violin, …) |
-| `--level` | Fraction from 0 to 1 (default 0.2) |
-| `--seed` | The same seed always gives the same output (default 42) |
+**Warning:** `run_loop.py` makes new paid model calls and **overwrites** `results/<V>.csv`. It
+appends to `runs/log-<V>.jsonl`. `confusion.py --template` refuses to overwrite a labelled sheet
+unless you pass `--force`.
 
-Punctuation, digits and spacing are never changed. Examples:
-
-```
-uv run noise.py texts\t4.txt --type char --level 0.2 --seed 42
-uv run noise.py texts\t4.txt --type word --level 0.4 --seed 42 > noisy.txt
-```
-
-### judge_tools.py: similarity scores
-
-```
-uv run judge_tools.py FILE_A FILE_B
-# → {"levenshtein_sim": 0.7595, "cosine_sim": 0.6845, "cosine_dist": 0.3155}
-```
-
-The functions can also be imported: `levenshtein_sim(a, b)`, `cosine_sim(a, b)`, `cosine_dist(a, b)`, `compare(a, b)`.
-
-### Translation loop and judge (Claude Code)
-
-Ask Claude Code, for example:
-
-```
-Run the translation loop on texts\t2.txt with sub-agents translator-fr → translator-he → translator-en,
-passing ONLY the previous output to each step. Save runs\t2-loop.md.
-Use the judge sub-agent to evaluate texts\t2.txt against the final English.
-```
-
-### Eval scripts (planned, not yet in this repo)
-
-These names are proposed and will be finalized when the scripts are added:
-
-```
-uv run run_loop.py --texts texts --version A --noise char:0.2 --seed 42   # automated loop
-uv run evaluate.py --runs runs --out evals.md                              # metrics, confusion matrix, plots
-```
+The manual loop (stage 4) runs inside Claude Code; the prompts are in
+[`prompts/stage04-first-loop-context-leak.md`](prompts/stage04-first-loop-context-leak.md).
 
 ## Notes
 
-- `runs/t1-loop.md` documents one observed failure: in version A, translator-he added a meta line
-  before its translation. Pipelines should check that each step's output is only the translation.
-- `.gitignore` excludes `__pycache__/`, `.venv/` and `.env`.
+- `runs/t1-loop.md` documents one format failure: translator-he added a meta line before its
+  translation. Run B showed more of this (see [`results/evals-details.md`](results/evals-details.md)).
+- `.gitignore` excludes `__pycache__/`, `*.py[cod]`, `.venv/` and `.env`.
